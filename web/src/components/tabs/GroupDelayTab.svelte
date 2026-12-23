@@ -1,33 +1,60 @@
 <script>
   import { onMount, onDestroy } from 'svelte'
   import {
-    bodeData, filterParams, comparisons, theme, compareDash, colorMode, colorShuffle, activeTab, plotUnit,
-    dataUnit, designForm, designBusy, templateDragging, hoveredFields,
+    bodeData, filterParams, filterResult, comparisons, theme, compareDash, colorMode, colorShuffle, activeTab, plotUnit,
+    dataUnit, designForm, designBusy, templateDragging, hoveredFields, lang,
+    designError, xScaleKind, lpNorm,
   } from '../../stores/app.js'
-  import { APPROX_NAMES, plotColor, compareLine, freqAxis, freqRangeFromParams, TWO_PI } from '../../lib/approx.js'
-  import { GD, buildParams, paramsClose, validateForm } from '../../lib/params.js'
+  import { table, approxName } from '../../lib/i18n.js'
+  import { plotColor, compareLine, freqAxis, freqRangeFromParams, TWO_PI } from '../../lib/approx.js'
+  import { GD, DEFAULT_FORM, buildParams, paramsClose, validateForm } from '../../lib/params.js'
   import { gdGeom, gdHandles, gdDragTo, gdCompliance, delayUnit } from '../../lib/gd-template.js'
   import { runDesign } from '../../lib/design-action.js'
   import { formatSI } from '../../lib/si.js'
+  import { pixelDot } from '../../lib/plot-shapes.js'
+  import { freqSetup, toPx, fromPx } from '../../lib/axis-scale.js'
+  import { withDcLead } from '../../lib/zpk-bode.js'
   import BodePlot from '../BodePlot.svelte'
+  import { viewParams, viewResult, viewBode, viewComparisons } from '../../lib/lp-view.js'
+  import LpNormToggle from '../LpNormToggle.svelte'
+  import ScaleToggles from '../ScaleToggles.svelte'
 
-  $: axis  = freqAxis($plotUnit)
+  const TX = {
+    en: {
+      outside: 'Outside template',
+      delay: 'Delay', delayTitle: 'Largest delay drop below τ₀ up to the reference frequency, vs the allowed γ',
+      preview: 'Template preview · designs as soon as the template is valid',
+      updating: 'Updating…', lastGood: 'Last valid design',
+    },
+    es: {
+      outside: 'Fuera de la plantilla',
+      delay: 'Retardo', delayTitle: 'Mayor caída del retardo por debajo de τ₀ hasta la frecuencia de referencia, frente al γ admitido',
+      preview: 'Vista previa de la plantilla · se diseña apenas la plantilla es válida',
+      updating: 'Actualizando…', lastGood: 'Último diseño válido',
+    },
+  }
+  $: tx = table(TX, $lang)
+
+  $: unit  = $lpNorm ? 'norm' : $plotUnit
+  $: axis  = freqAxis(unit)
   $: uf    = $dataUnit === 'rad' ? TWO_PI : 1
   $: toRad = TWO_PI / uf
 
   // ── Live GD template (E7) from the form ──────────────────────────────────
-  $: isGD      = $designForm.filterType === GD
-  $: formValid = Object.keys(validateForm($designForm)).length === 0
+  // The normalized view shows the prototype's template (τ0 = 1 s), read-only
+  $: isGD      = $lpNorm ? $viewParams?.filter_type === GD : $designForm.filterType === GD
+  $: normForm  = $lpNorm && isGD ? { ...DEFAULT_FORM, filterType: GD, tau0: 1, frg: $viewParams.wrg, gamma: $viewParams.gamma } : null
+  $: formValid = Object.keys(validateForm($designForm, $lang)).length === 0
   let lastGeom = null
   $: if (isGD && formValid) lastGeom = gdGeom($designForm, uf)
-  $: geom    = isGD ? (formValid ? gdGeom($designForm, uf) : lastGeom) : null
+  $: geom    = !isGD ? null : normForm ? gdGeom(normForm, TWO_PI) : formValid ? gdGeom($designForm, uf) : lastGeom
   $: handles = gdHandles(geom)
-  $: designedGD = $filterParams?.filter_type === GD
-  $: comp    = geom && designedGD ? gdCompliance(geom, $bodeData) : null
-  $: stale   = isGD && !!$filterParams && formValid && !paramsClose(buildParams($designForm, toRad), $filterParams)
+  $: designedGD = $viewParams?.filter_type === GD
+  $: comp    = geom && designedGD ? gdCompliance(geom, $viewBode) : null
+  $: stale   = !$lpNorm && isGD && !!$viewParams && formValid && !paramsClose(buildParams($designForm, toRad), $viewParams)
 
   // Delay axis unit from τ0 (form, else design); upstream used fixed ms.
-  $: du = delayUnit(geom?.tau0 ?? $filterParams?.tau0 ?? 1e-3)
+  $: du = $lpNorm ? { k: 1, unit: '' } : delayUnit(geom?.tau0 ?? $viewParams?.tau0 ?? 1e-3)
 
   let drag = null      // { h, gx, gy, startForm, moved }
   let dragging = false
@@ -37,33 +64,42 @@
 
   // ── Ranges (frozen while dragging) and traces ────────────────────────────
   let xRange = null, yRange = null, traces = []
+  let xs = freqSetup('log', 1, 1).scale
   const DANGER = { dark: '#f85149', light: '#cf222e' }
   $: if (!dragging) {
-    const fr = $bodeData?.freq?.length
-      ? { min: $bodeData.freq[0], max: $bodeData.freq[$bodeData.freq.length - 1] }
-      : isGD && formValid ? freqRangeFromParams(buildParams($designForm, toRad)) : null
-    xRange = geom && fr ? [fr.min * axis.scale, fr.max * axis.scale] : null
+    const fr = $viewBode?.freq?.length
+      ? { min: $viewBode.freq[0], max: $viewBode.freq[$viewBode.freq.length - 1] }
+      : !$lpNorm && isGD && formValid ? freqRangeFromParams(buildParams($designForm, toRad)) : null
+    // Log: the template's span (Plotly fits the data otherwise); linear / sinh run down to DC
+    const setup = freqSetup($xScaleKind, fr ? fr.min * axis.scale : 1, fr ? fr.max * axis.scale : 1)
+    xs = setup.scale
+    xRange = fr && (geom || $xScaleKind !== 'log') ? setup.range : null
     yRange = geom ? [0, geom.tau0 * 1.25 * du.k] : null
   }
+  // A linear / sinh x axis reaches 0 Hz: the curves start there
+  $: dc = xs.kind !== 'log'
+  $: main = $viewBode && dc ? withDcLead($viewBode, $viewResult) : $viewBode
+  $: padBad = main && $viewBode ? main.freq.length - $viewBode.freq.length : 0
+  $: bodeOf = c => (dc ? withDcLead(c.bodeData, c.filterResult) : c.bodeData)
   $: if (!dragging) traces = [
-    ...($bodeData ? [{
-      x: $bodeData.freq.map(f => f * axis.scale),
-      y: $bodeData.groupDelay.map(v => v * du.k),
+    ...($viewBode ? [{
+      x: main.freq.map(f => f * axis.scale),
+      y: main.groupDelay.map(v => v * du.k),
       mode: 'lines',
-      name: APPROX_NAMES[$filterParams?.approx_type ?? 0],
-      line: { color: plotColor($filterParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle), width: 2 },
+      name: approxName($viewParams?.approx_type ?? 0, $lang),
+      line: { color: plotColor($viewParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle), width: 2 },
     }] : []),
-    ...$comparisons.map(c => ({
-      x: c.bodeData.freq.map(f => f * axis.scale),
-      y: c.bodeData.groupDelay.map(v => v * du.k),
+    ...$viewComparisons.map(c => ({
+      x: bodeOf(c).freq.map(f => f * axis.scale),
+      y: bodeOf(c).groupDelay.map(v => v * du.k),
       mode: 'lines',
-      name: APPROX_NAMES[c.approxType],
+      name: approxName(c.approxType, $lang),
       line: compareLine(c.approxType, $theme, { dash: $compareDash, mode: $colorMode, shuffle: $colorShuffle }),
     })),
-    ...($bodeData && comp?.bad?.some(v => v !== null) ? [{
-      x: $bodeData.freq.map(f => f * axis.scale),
-      y: comp.bad.map(v => (v == null ? null : v * du.k)),
-      mode: 'lines', name: 'Outside template',
+    ...($viewBode && comp?.bad?.some(v => v !== null) ? [{
+      x: main.freq.map(f => f * axis.scale),
+      y: [...new Array(padBad).fill(null), ...comp.bad.map(v => (v == null ? null : v * du.k))],
+      mode: 'lines', name: tx.outside,
       line: { color: DANGER[$theme] ?? DANGER.dark, width: 3.5 }, hoverinfo: 'skip',
     }] : []),
   ]
@@ -73,10 +109,11 @@
     dark:  { pass: '#3fb950', centre: '#8b949e', bg: '#0d1117' },
     light: { pass: '#1a7f37', centre: '#57606a', bg: '#f6f8fa' },
   }
-  function buildShapes(g, hs, ax, th, hovered, activeId, k) {
+  function buildShapes(g, hs, ax, th, hovered, activeId, k, xKind) {
     if (!g) return []
     const C = HANDLE[th] ?? HANDLE.dark
-    const X = v => (v <= 0 ? 1e-30 : v === Infinity ? 1e30 : v * ax.scale)
+    // Only a log axis can't reach 0
+    const X = v => (v <= 0 ? (xKind === 'log' ? 1e-30 : 0) : v === Infinity ? 1e30 : v * ax.scale)
     const Y = v => (v === -Infinity ? -1e6 : v === Infinity ? 1e6 : v * k)
     const fill = th === 'light' ? 'rgba(255, 204, 203, 0.45)' : 'rgba(248, 81, 73, 0.16)'
     const out = [{
@@ -95,24 +132,21 @@
     for (const h of hs) {
       if (h.kind !== 'c') continue
       const r = lit(h) ? 6 : 4
-      out.push({
-        type: 'circle', xref: 'x', yref: 'y', xsizemode: 'pixel', ysizemode: 'pixel',
-        xanchor: X(h.x), yanchor: Y(h.y), x0: -r, x1: r, y0: -r, y1: r, fillcolor: C[h.group], line: { color: C.bg, width: 1.5 },
-      })
+      out.push(pixelDot(X(h.x), Y(h.y), r, { fillcolor: C[h.group], line: { color: C.bg, width: 1.5 } }))
     }
     return out
   }
-  $: shapes = buildShapes(geom, handles, axis, $theme, $hoveredFields, drag?.h.id ?? hoverId, du.k)
+  $: shapes = buildShapes(geom, handles, axis, $theme, $hoveredFields, drag?.h.id ?? hoverId, du.k, xs.kind)
 
   // ── Hit testing / drag (same model as the magnitude template) ────────────
   const HIT_EDGE = 6, HIT_CORNER = 9
   const axesOf = () => { const fl = gd?._fullLayout; return fl?.xaxis && fl?.yaxis ? { xa: fl.xaxis, ya: fl.yaxis } : null }
-  const xPx = (xa, x) => xa._offset + xa.l2p(xa.d2l(x))
+  const xPx = (xa, x) => toPx(xa, xs, x)
   const yPx = (ya, y) => ya._offset + ya.l2p(ya.d2l(y))
 
   function hitTest(px, py) {
     const ax = axesOf()
-    if (!ax || !geom) return null
+    if (!ax || !geom || $lpNorm) return null
     const { xa, ya } = ax
     const L = xa._offset, R = L + xa._length, T = ya._offset, B = T + ya._length
     if (px < L - HIT_EDGE || px > R + HIT_EDGE || py < T - HIT_EDGE || py > B + HIT_EDGE) return null
@@ -158,14 +192,14 @@
 
   let swallow = false, frame = null, last = null
   function onHoverMove(e) {
-    if (drag || e.buttons || !geom) return
+    if (drag || e.buttons || !geom || $lpNorm) return
     const h = hitTest(...rel(e))
     if ((h?.id ?? null) !== hoverId) setHover(h)
     setCursor(h)
   }
   function onLeave() { if (!drag) { setHover(null); setCursor(null) } }
   function onDown(e) {
-    if (e.button !== 0 || drag || !geom) return
+    if (e.button !== 0 || drag || !geom || $lpNorm) return
     const [px, py] = rel(e)
     const h = hitTest(px, py)
     if (!h) return
@@ -188,7 +222,7 @@
     if (!drag || !last) return
     const { xa, ya } = axesOf()
     const [px, py] = last
-    const xPlot = xa.l2d(xa.p2l(px - drag.gx - xa._offset))
+    const xPlot = fromPx(xa, xs, px - drag.gx)
     const yS = ya.l2d(ya.p2l(py - drag.gy - ya._offset)) / du.k
     const next = gdDragTo(drag.startForm, drag.h, xPlot / axis.scale, yS, uf)
     drag.moved = true
@@ -232,47 +266,63 @@
   })
 
   // Unit inside the math: Plotly's MathJax drops plain text after a $…$ title.
-  $: yLabel = `$\\tau(${$plotUnit === 'rad' ? '\\omega' : 'f'})\\ [\\mathrm{${du.unit === 'µs' ? '\\mu s' : du.unit}}]$`
-  $: uirevision = isGD ? `gd-${$plotUnit}-${du.unit}` : undefined
+  $: yLabel = $lpNorm ? '$\\tau_n\\ [\\mathrm{s}]$' : `$\\tau(${$plotUnit === 'rad' ? '\\omega' : 'f'})\\ [\\mathrm{${du.unit === 'µs' ? '\\mu s' : du.unit}}]$`
+  $: uirevision = isGD
+    ? `gd-${unit}-${du.unit}-${$xScaleKind}`
+    : `delay-${$viewParams?.filter_type ?? '-'}-${unit}-${$xScaleKind}`
 </script>
 
-<BodePlot
-  bind:this={plot}
-  {traces}
-  {shapes}
-  {xRange}
-  {yRange}
-  {uirevision}
-  {yLabel}
-  xLabel={axis.xLabel}
-  logX={true}
-  filename="filtool_groupdelay"
-  active={$activeTab === 'groupDelay'}
->
-  {#if geom}
-    <div class="tpl-overlay">
+<div class="gd-tab">
+  <!-- The checks sit above the plot, not on it -->
+  <div class="plot-bar">
+    <ScaleToggles />
+    <LpNormToggle />
+    {#if geom}
+      <div class="checks">
       {#if comp}
-        <span class="chip" class:bad={!comp.ok} title="Largest delay drop below τ₀ up to the reference frequency, vs the allowed γ">
-          Delay {comp.ok ? '✓' : '✗'} <b>−{comp.worstPct.toFixed(2)} %</b> (γ {geom.gamma.toFixed(2)} %){#if !comp.ok}&nbsp;@ {formatSI(comp.at * uf)} {$dataUnit === 'rad' ? 'rad/s' : 'Hz'}{/if}
+        <span class="chip" class:bad={!comp.ok} title={tx.delayTitle}>
+          {tx.delay} {comp.ok ? '✓' : '✗'} <b>−{comp.worstPct.toFixed(2)} %</b> (γ {geom.gamma.toFixed(2)} %){#if !comp.ok}&nbsp;@ {formatSI(comp.at * ($lpNorm ? TWO_PI : uf))} {$lpNorm || $dataUnit === 'rad' ? 'rad/s' : 'Hz'}{/if}
         </span>
       {/if}
       {#if !designedGD}
-        <span class="chip muted">Template preview · press Design</span>
+        <span class="chip muted">{tx.preview}</span>
+      {:else if stale && $designError}
+        <!-- The form can't be designed: say the plot is the previous design (error in the tooltip) -->
+        <span class="chip bad" title={$designError}>{tx.lastGood}</span>
       {:else if stale && !dragging}
-        <button class="chip action" disabled={$designBusy} on:click={() => runDesign()}>
-          {$designBusy ? 'Designing…' : 'Out of date · Redesign'}
-        </button>
+        <!-- Live updates: the form re-designs by itself a moment after each edit -->
+        <span class="chip muted">{tx.updating}</span>
       {/if}
-    </div>
-    {#if label}<div class="drag-label" style="left: {label.x}px; top: {label.y}px">{label.text}</div>{/if}
-  {/if}
-</BodePlot>
+      </div>
+    {/if}
+  </div>
+  <div class="plot-host">
+    <BodePlot
+      bind:this={plot}
+      {traces}
+      {shapes}
+      {xRange}
+      {yRange}
+      {uirevision}
+      {yLabel}
+      xLabel={axis.xLabel}
+      xScale={xs}
+      filename="filtool_groupdelay"
+      active={$activeTab === 'groupDelay'}
+    >
+      {#if geom && label}<div class="drag-label" style="left: {label.x}px; top: {label.y}px">{label.text}</div>{/if}
+    </BodePlot>
+  </div>
+</div>
 
 <style>
-  .tpl-overlay {
-    position: absolute; top: 42px; left: 72px; z-index: 5;
-    display: flex; flex-wrap: wrap; gap: 0.3rem; pointer-events: none; max-width: calc(100% - 240px);
+  .gd-tab { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
+  .plot-host { flex: 1; min-height: 0; min-width: 0; }
+  .plot-bar {
+    flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 0.3rem 0.8rem; min-height: 2rem; padding: 0.2rem 0.75rem; border-bottom: 1px solid var(--surface-2);
   }
+  .checks { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; min-width: 0; }
   .chip {
     font-size: 0.74rem; line-height: 1.2; padding: 0.18rem 0.5rem; border-radius: 999px; white-space: nowrap;
     border: 1px solid color-mix(in srgb, var(--success) 45%, var(--border));
@@ -281,11 +331,6 @@
   .chip b { font-weight: 600; font-family: ui-monospace, 'SF Mono', Consolas, monospace; }
   .chip.bad { border-color: color-mix(in srgb, var(--danger) 55%, var(--border)); background: color-mix(in srgb, var(--danger) 14%, var(--surface)); }
   .chip.muted { border-color: var(--border); background: var(--surface); color: var(--text-dim); }
-  .chip.action {
-    pointer-events: auto; cursor: pointer; font: inherit; font-size: 0.74rem;
-    border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--surface));
-  }
-  .chip.action:disabled { opacity: 0.6; cursor: default; }
   .drag-label {
     position: absolute; pointer-events: none; z-index: 6;
     font-size: 0.76rem; font-family: ui-monospace, 'SF Mono', Consolas, monospace;

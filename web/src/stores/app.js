@@ -1,5 +1,6 @@
 import { writable, derived } from 'svelte/store'
 import { DEFAULT_FORM } from '../lib/params.js'
+import { LANGS } from '../lib/i18n.js'
 
 const preferredTheme = typeof window !== 'undefined'
   ? (localStorage.getItem('filtertool.theme')
@@ -28,6 +29,18 @@ function persistedEnum(key, allowed, fallback) {
 
 export const theme = writable(preferredTheme)
 
+/**
+ * UI language: 'en' | 'es' (lib/i18n.js). First visit: Spanish unless the
+ * browser prefers another language.
+ */
+export const lang = persistedEnum(
+  'filtertool.lang', LANGS,
+  typeof navigator !== 'undefined' && !/^es\b/i.test(navigator.language || 'es') ? 'en' : 'es',
+)
+if (typeof document !== 'undefined') {
+  lang.subscribe(value => { document.documentElement.lang = value })
+}
+
 if (typeof window !== 'undefined') {
   theme.subscribe(value => {
     document.documentElement.dataset.theme = value
@@ -46,6 +59,15 @@ export const plotCursor  = persistedBool('filtertool.plotCursor', false)
 export const FREQ_UNITS = ['hz', 'rad']
 export const dataUnit = persistedEnum('filtertool.dataUnit', FREQ_UNITS, 'hz')
 export const plotUnit = persistedEnum('filtertool.plotUnit', FREQ_UNITS, 'hz')
+
+/** Plot tabs show the normalized low-pass prototype instead of the filter (lib/lp-view.js). */
+export const lpNorm = persistedBool('filtertool.lpNorm', false)
+
+// Frequency-response plot axes (Magnitude, Template, Stages: x and y; Phase, Delay: x): x lin | log | sinh, y dB | lin | sinh (lib/axis-scale.js)
+export const X_SCALES = ['lin', 'log', 'sinh']
+export const Y_SCALES = ['db', 'lin', 'sinh']
+export const xScaleKind = persistedEnum('filtertool.xScale', X_SCALES, 'log')
+export const yScaleKind = persistedEnum('filtertool.yScale', Y_SCALES, 'db')
 
 function loadColorMode() {
   if (typeof window === 'undefined') return 'default'
@@ -79,6 +101,8 @@ export const engineProgress = writable(0)    // 0–100
 // Active UI state
 export const activeTab = writable('template')
 export const sidebarOpen = writable(true)
+/** Game mode (quiz) is showing instead of the designer. */
+export const gameMode = writable(false)
 
 /** Live design form (FilterPanel; later the template handles). Frequencies in the data unit. */
 export const designForm = writable({ ...DEFAULT_FORM })
@@ -98,8 +122,6 @@ export const liveAdjusting = writable(false)
 /** True while a template handle is dragged (the release re-designs). */
 export const templateDragging = writable(false)
 
-/** E6: re-design automatically (debounced) whenever the form changes. */
-export const liveMode = persistedBool('filtertool.liveMode', false)
 
 /** One transient notice: { message, actionLabel?, onAction?, timeoutMs? } or null. */
 export const toast = writable(null)

@@ -1,6 +1,6 @@
 export const APPROX_NAMES = [
   'Butterworth', 'Chebyshev I', 'Chebyshev II', 'Cauer',
-  'Legendre', 'Bessel', 'Gauss',
+  'Optimum L', 'Bessel', 'Gauss',   // 4: Legendre (optimum-L)
 ]
 
 /** Matplotlib tab10 — readable on light plots. */
@@ -74,30 +74,37 @@ export const TWO_PI = 2 * Math.PI
  * Frequency axis for Bode-style plots. Engine Bode frequencies are in Hz, so
  * `scale` converts Hz → the display unit and `sScale` converts rad/s → the
  * display unit (needed for template bounds, which come from params in rad/s).
- * @param {'hz'|'rad'} unit
+ * 'norm' is the normalized prototype's ω (rad/s), whatever the plot unit.
+ * @param {'hz'|'rad'|'norm'} unit
  */
 export function freqAxis(unit) {
+  if (unit === 'norm') return { scale: TWO_PI, sScale: 1, xLabel: '$\\omega_n\\ [\\mathrm{rad/s}]$', unit: 'rad/s' }
   return unit === 'rad'
-    ? { scale: TWO_PI, sScale: 1,          xLabel: '$\\omega$ [rad/s]', unit: 'rad/s' }
-    : { scale: 1,      sScale: 1 / TWO_PI, xLabel: '$f$ [Hz]',          unit: 'Hz' }
+    ? { scale: TWO_PI, sScale: 1,          xLabel: '$\\omega\\ [\\mathrm{rad/s}]$', unit: 'rad/s' }
+    : { scale: 1,      sScale: 1 / TWO_PI, xLabel: '$f\\ [\\mathrm{Hz}]$', unit: 'Hz' }
 }
 
 /**
  * Pole-zero (s-plane) axes. Engine poles/zeros are in rad/s; `scale` converts
  * them to the display unit.
- * @param {'hz'|'rad'} unit
+ * @param {'hz'|'rad'|'norm'} unit
  */
 export function sPlaneAxis(unit) {
+  if (unit === 'norm') return {
+    scale: 1, unit: 'rad/s',
+    xLabel: '$\\mathrm{Re}(s_n)\\ [\\mathrm{rad/s}]$',
+    yLabel: '$\\mathrm{Im}(s_n)\\ [\\mathrm{rad/s}]$',
+  }
   return unit === 'rad'
     ? {
         scale: 1, unit: 'rad/s',
-        xLabel: '$\\mathrm{Re}(s)$ [rad/s]',
-        yLabel: '$\\mathrm{Im}(s)$ [rad/s]',
+        xLabel: '$\\mathrm{Re}(s)\\ [\\mathrm{rad/s}]$',
+        yLabel: '$\\mathrm{Im}(s)\\ [\\mathrm{rad/s}]$',
       }
     : {
         scale: 1 / TWO_PI, unit: 'Hz',
-        xLabel: '$\\mathrm{Re}(s)/2\\pi$ [Hz]',
-        yLabel: '$\\mathrm{Im}(s)/2\\pi$ [Hz]',
+        xLabel: '$\\mathrm{Re}(s)/2\\pi\\ [\\mathrm{Hz}]$',
+        yLabel: '$\\mathrm{Im}(s)/2\\pi\\ [\\mathrm{Hz}]$',
       }
 }
 
