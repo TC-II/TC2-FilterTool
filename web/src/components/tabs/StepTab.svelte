@@ -1,11 +1,13 @@
 <script>
-  import { filterResult, filterParams, comparisons, bodePoints, theme, compareDash, colorMode, colorShuffle, activeTab, lang } from '../../stores/app.js'
+  import { filterResult, bodePoints, theme, compareDash, colorMode, colorShuffle, activeTab, lang, lpNorm } from '../../stores/app.js'
   import { table, approxName } from '../../lib/i18n.js'
   import { plotColor, compareLine } from '../../lib/approx.js'
   import {
-    computeStep, zpkGainFromBa, responseDuration, pickTimeUnit, scaleTimeResponse, STEP_Y_LABEL,
+    computeStep, zpkGainFromBa, responseDuration, pickTimeUnit, scaleTimeResponse, NORM_TIME_LABEL, STEP_Y_LABEL,
   } from '../../lib/time-response.js'
   import BodePlot from '../BodePlot.svelte'
+  import { viewParams, viewResult, viewBode, viewComparisons } from '../../lib/lp-view.js'
+  import LpNormToggle from '../LpNormToggle.svelte'
 
   const TX = {
     en: {
@@ -28,26 +30,27 @@
 
   $: tEnd = (() => {
     let maxT = 0
-    if ($filterResult?.poles?.length) maxT = Math.max(maxT, responseDuration($filterResult.poles))
-    for (const c of $comparisons) {
+    if ($viewResult?.poles?.length) maxT = Math.max(maxT, responseDuration($viewResult.poles))
+    for (const c of $viewComparisons) {
       if (c.filterResult?.poles?.length) maxT = Math.max(maxT, responseDuration(c.filterResult.poles))
     }
     return maxT > 0 ? maxT : undefined
   })()
 
-  $: timeUnit = pickTimeUnit(tEnd ?? 1)
+  // The prototype's time is dimensionless: no SI prefix
+  $: timeUnit = $lpNorm ? { scale: 1, unit: '', xLabel: NORM_TIME_LABEL } : pickTimeUnit(tEnd ?? 1)
 
-  $: main = scaleTimeResponse(stepOf($filterResult, $bodePoints, tEnd), timeUnit.scale)
+  $: main = scaleTimeResponse(stepOf($viewResult, $bodePoints, tEnd), timeUnit.scale)
 
   $: traces = [
     ...(main ? [{
       x: main.time,
       y: main.value,
       mode: 'lines',
-      name: approxName($filterParams?.approx_type ?? 0, $lang),
-      line: { color: plotColor($filterParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle), width: 2 },
+      name: approxName($viewParams?.approx_type ?? 0, $lang),
+      line: { color: plotColor($viewParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle), width: 2 },
     }] : []),
-    ...$comparisons.flatMap(c => {
+    ...$viewComparisons.flatMap(c => {
       const tr = scaleTimeResponse(stepOf(c.filterResult, $bodePoints, tEnd), timeUnit.scale)
       if (!tr) return []
       return [{
@@ -65,6 +68,7 @@
   <div class="empty"><p>{tx.empty}</p></div>
 {:else}
   <div class="time-tab">
+    <div class="plot-bar"><LpNormToggle /></div>
     {#if !main}
       <p class="compute-warn">{tx.fail}</p>
     {/if}
@@ -73,7 +77,7 @@
       xLabel={timeUnit.xLabel}
       yLabel={STEP_Y_LABEL}
       logX={false}
-      uirevision={`step-${$filterParams?.filter_type ?? '-'}-${timeUnit.xLabel}`}
+      uirevision={`step-${$viewParams?.filter_type ?? '-'}-${timeUnit.xLabel}`}
       filename="filtool_step"
       active={$activeTab === 'step'}
     />
@@ -95,6 +99,15 @@
     height: 100%;
     min-height: 0;
     min-width: 0;
+  }
+  .plot-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: 2rem;
+    padding: 0.2rem 0.75rem;
+    border-bottom: 1px solid var(--surface-2);
   }
   .compute-warn {
     flex: 0 0 auto;

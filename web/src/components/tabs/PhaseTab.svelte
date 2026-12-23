@@ -1,10 +1,12 @@
 <script>
-  import { bodeData, filterParams, filterResult, comparisons, theme, compareDash, colorMode, colorShuffle, activeTab, plotUnit, lang, xScaleKind } from '../../stores/app.js'
+  import { bodeData, filterParams, filterResult, comparisons, theme, compareDash, colorMode, colorShuffle, activeTab, plotUnit, lang, xScaleKind, lpNorm } from '../../stores/app.js'
   import { approxName } from '../../lib/i18n.js'
   import { plotColor, compareLine, freqAxis } from '../../lib/approx.js'
   import { freqSetup } from '../../lib/axis-scale.js'
   import { withDcLead } from '../../lib/zpk-bode.js'
   import BodePlot from '../BodePlot.svelte'
+  import { viewParams, viewResult, viewBode, viewComparisons } from '../../lib/lp-view.js'
+  import LpNormToggle from '../LpNormToggle.svelte'
   import ScaleToggles from '../ScaleToggles.svelte'
 
   const PHASE_BASE_TICK = 45
@@ -28,22 +30,23 @@
     return step
   }
 
-  $: axis = freqAxis($plotUnit)
+  $: unit = $lpNorm ? 'norm' : $plotUnit
+  $: axis = freqAxis(unit)
 
   // A linear / sinh x axis reaches 0 Hz: the curves start there
   $: dc = $xScaleKind !== 'log'
-  $: main = $bodeData && dc ? withDcLead($bodeData, $filterResult) : $bodeData
+  $: main = $viewBode && dc ? withDcLead($viewBode, $viewResult) : $viewBode
   $: bodeOf = c => (dc ? withDcLead(c.bodeData, c.filterResult) : c.bodeData)
 
   $: traces = [
-    ...($bodeData ? [{
+    ...($viewBode ? [{
       x: main.freq.map(f => f * axis.scale),
       y: main.phase,
       mode: 'lines',
-      name: approxName($filterParams?.approx_type ?? 0, $lang),
-      line: { color: plotColor($filterParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle), width: 2 },
+      name: approxName($viewParams?.approx_type ?? 0, $lang),
+      line: { color: plotColor($viewParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle), width: 2 },
     }] : []),
-    ...$comparisons.map(c => ({
+    ...$viewComparisons.map(c => ({
       x: bodeOf(c).freq.map(f => f * axis.scale),
       y: bodeOf(c).phase,
       mode: 'lines',
@@ -53,16 +56,16 @@
   ]
 
   // Log keeps Plotly's own x fit; linear / sinh run down to DC
-  $: fr = $bodeData?.freq?.length ? { min: $bodeData.freq[0], max: $bodeData.freq[$bodeData.freq.length - 1] } : null
+  $: fr = $viewBode?.freq?.length ? { min: $viewBode.freq[0], max: $viewBode.freq[$viewBode.freq.length - 1] } : null
   $: xSetup = freqSetup($xScaleKind, fr ? fr.min * axis.scale : 1, fr ? fr.max * axis.scale : 1)
   $: xRange = fr && $xScaleKind !== 'log' ? xSetup.range : null
 
   $: yDtick = phaseDtick(traces)
-  $: yLabel = $plotUnit === 'rad' ? '$\\angle H(\\omega)\\ [^\\circ]$' : '$\\angle H(f)\\ [^\\circ]$'
+  $: yLabel = unit === 'norm' ? '$\\angle H(\\omega_n)\\ [^\\circ]$' : unit === 'rad' ? '$\\angle H(\\omega)\\ [^\\circ]$' : '$\\angle H(f)\\ [^\\circ]$'
 </script>
 
 <div class="phase-tab">
-  <div class="plot-bar"><ScaleToggles /></div>
+  <div class="plot-bar"><ScaleToggles /><LpNormToggle /></div>
   <div class="plot-host">
     <BodePlot
       {traces}
@@ -71,7 +74,7 @@
       xLabel={axis.xLabel}
       xScale={xSetup.scale}
       {yDtick}
-      uirevision={`phase-${$filterParams?.filter_type ?? '-'}-${$plotUnit}-${$xScaleKind}`}
+      uirevision={`phase-${$viewParams?.filter_type ?? '-'}-${unit}-${$xScaleKind}`}
       filename="filtool_phase"
       active={$activeTab === 'phase'}
     />
@@ -82,7 +85,7 @@
   .phase-tab { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
   .plot-host { flex: 1; min-height: 0; min-width: 0; }
   .plot-bar {
-    flex: 0 0 auto; display: flex; align-items: center;
+    flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 0.8rem;
     min-height: 2rem; padding: 0.2rem 0.75rem; border-bottom: 1px solid var(--surface-2);
   }
 </style>

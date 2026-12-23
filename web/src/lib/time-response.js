@@ -157,6 +157,8 @@ export function zpkGainFromBa(num, den) {
 /** TeX axis labels (built in .js so Svelte never treats $y/$h/$t as stores). */
 export const STEP_Y_LABEL = '$y(t)$'
 export const IMPULSE_Y_LABEL = '$h(t)$'
+/** Time axis of the normalized low-pass prototype. */
+export const NORM_TIME_LABEL = '$t_n$'
 
 /**
  * Pick one SI time unit for the whole plot so ticks don't mix (e.g. 0.0002 s vs 500 µs).

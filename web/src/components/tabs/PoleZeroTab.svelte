@@ -1,5 +1,5 @@
 <script>
-  import { filterResult, filterParams, stages, remainingPZ, comparisons, theme, colorMode, colorShuffle, activeTab, plotUnit, dataUnit, hoveredStageId, lang } from '../../stores/app.js'
+  import { filterResult, filterParams, stages, remainingPZ, comparisons, theme, colorMode, colorShuffle, activeTab, plotUnit, dataUnit, hoveredStageId, lang, lpNorm } from '../../stores/app.js'
   import { table, fmt, approxName } from '../../lib/i18n.js'
   import { getWorkerApi } from '../../lib/worker-client.js'
   import { plotColor, sPlaneAxis } from '../../lib/approx.js'
@@ -10,6 +10,8 @@
   import { colorOf, nextColorIndex } from '../../lib/stage-colors.js'
   import { normOptions } from '../../lib/stage-math.js'
   import PzMap from '../PzMap.svelte'
+  import { viewParams, viewResult, viewBode, viewComparisons } from '../../lib/lp-view.js'
+  import LpNormToggle from '../LpNormToggle.svelte'
 
   const TX = {
     en: {
@@ -26,6 +28,7 @@
       add: 'Add Stage', adding: 'Adding…',
       auto: 'Auto-stage remaining', autoTitle: 'Split every unassigned root into 2nd / 1st-order sections, low Q first',
       stages: 'Stages ({n})',
+      normHint: 'Stages are built on the filter: switch the view to build them.',
     },
     es: {
       poles: 'Polos', zeros: 'Ceros',
@@ -41,6 +44,7 @@
       add: 'Agregar etapa', adding: 'Agregando…',
       auto: 'Armar etapas con el resto', autoTitle: 'Separar todas las raíces sin asignar en etapas de 2.º / 1.er orden, de menor a mayor Q',
       stages: 'Etapas ({n})',
+      normHint: 'Las etapas se arman sobre el filtro: cambie la vista para armarlas.',
     },
   }
   $: tx = table(TX, $lang)
@@ -54,8 +58,10 @@
   $: $filterResult, selectedIds = new Set(), hoveredId = null
 
   // Engine poles/zeros are rad/s: the plot follows plotUnit, the list dataUnit.
-  $: axis     = sPlaneAxis($plotUnit)
-  $: listAxis = sPlaneAxis($dataUnit)
+  $: axis     = sPlaneAxis($lpNorm ? 'norm' : $plotUnit)
+  $: listAxis = sPlaneAxis($lpNorm ? 'norm' : $dataUnit)
+  // Listed and plotted: what's left to stage, or all of the prototype's
+  $: shown = $lpNorm ? ($viewResult?.roots ?? { zeros: [], poles: [] }) : $remainingPZ
 
   // Format a complex number for display, scaled into the target unit
   function fmtComplex({ re: r, im: i }, k = 1) {
@@ -122,7 +128,7 @@
 
   // ── Pole-zero map ──────────────────────────────────────────────────────────
   $: C = $theme === 'light' ? { hi: '#1f2328' } : { hi: '#e6edf3' }
-  $: mainColor = plotColor($filterParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle)
+  $: mainColor = plotColor($viewParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle)
 
   const asRoots = list => list.map(([re, im]) => ({ re, im }))
   const labelled = (rs, k) => rs.map(r => ({ ...r, label: fmtComplex(r, k) }))
@@ -185,11 +191,11 @@
   let groups = []
   let ghostFor = null
   let holdOverlay = false
-  $: if (previewId == null) { ghostFor = null; groups = buildGroups($filterResult, $remainingPZ, $stages, selectedIds, hoveredId, $hoveredStageId, mainColor, $comparisons, axis.scale, tx) }
+  $: if (previewId == null) { ghostFor = null; groups = buildGroups($viewResult, shown, $lpNorm ? [] : $stages, $lpNorm ? new Set() : selectedIds, hoveredId, $hoveredStageId, mainColor, $viewComparisons, axis.scale, tx) }
   $: if (previewId != null && ghostFor !== previewId) {
     ghostFor = previewId
     holdOverlay = true
-    groups = buildGroups($filterResult, $remainingPZ, $stages, selectedIds, hoveredId, null, mainColor, $comparisons, axis.scale, tx, previewId)
+    groups = buildGroups($viewResult, shown, $lpNorm ? [] : $stages, $lpNorm ? new Set() : selectedIds, hoveredId, null, mainColor, $viewComparisons, axis.scale, tx, previewId)
   }
   $: overlayStage = holdOverlay ? $stages.find(st => st.id === (previewId ?? ghostForOverlay)) : null
   let ghostForOverlay = null
@@ -217,7 +223,7 @@
   // root (de)selects it, with its conjugate, for the next stage.
   function onMapClick(e) {
     const ref = e.detail.ref
-    if (!ref?.startsWith('r:')) return
+    if ($lpNorm || !ref?.startsWith('r:')) return
     const id = ref.slice(2)
     const root = [...($remainingPZ.zeros ?? []), ...($remainingPZ.poles ?? [])].find(r => r.id === id)
     if (root) toggleRoot(root)
@@ -227,19 +233,22 @@
 <div class="pz-tab">
   <!-- Plot -->
   <div class="plot-wrap">
+    <div class="plot-bar"><LpNormToggle /></div>
+    <div class="map">
     <PzMap
       {groups}
       scale={axis.scale}
       xLabel={axis.xLabel}
       yLabel={axis.yLabel}
       active={$activeTab === 'poleZero'}
-      resetKey={$filterResult}
+      resetKey={$viewResult}
       on:hover={onMapHover}
       {overlayMarkers}
-      canClick={ref => ref?.startsWith('r:')}
+      canClick={ref => !$lpNorm && ref?.startsWith('r:')}
       on:click={onMapClick}
       on:rendered={onMapRendered}
     />
+    </div>
   </div>
 
   <!-- Selection panel -->
@@ -249,27 +258,27 @@
     {:else}
       <div class="sec">{tx.poles} [{listAxis.unit}]</div>
 
-      {#if ($remainingPZ.poles ?? []).length === 0}
+      {#if (shown.poles ?? []).length === 0}
         <p class="hint-sm">{tx.allPoles}</p>
       {:else}
-        {#each ($remainingPZ.poles ?? []) as p (p.id)}
-          <label class="pz-row" class:sel={selectedIds.has(p.id)} class:hov={hoveredId === p.id}
+        {#each (shown.poles ?? []) as p (p.id)}
+          <label class="pz-row" class:sel={!$lpNorm && selectedIds.has(p.id)} class:hov={hoveredId === p.id}
             on:mouseenter={() => hoveredId = p.id} on:mouseleave={() => hoveredId = null}>
-            <input type="checkbox" checked={selectedIds.has(p.id)} on:change={() => toggleRoot(p)} />
+            <input type="checkbox" hidden={$lpNorm} checked={selectedIds.has(p.id)} on:change={() => toggleRoot(p)} />
             <span class="val" style="color: {mainColor}">{fmtComplex(p, listAxis.scale)}</span>
           </label>
         {/each}
       {/if}
 
-      {#if ($filterResult.zeros ?? []).length > 0}
+      {#if ($viewResult?.zeros ?? []).length > 0}
         <div class="sec mt">{tx.zeros} [{listAxis.unit}]</div>
-        {#if ($remainingPZ.zeros ?? []).length === 0}
+        {#if (shown.zeros ?? []).length === 0}
           <p class="hint-sm">{tx.allZeros}</p>
         {:else}
-          {#each ($remainingPZ.zeros ?? []) as z (z.id)}
-            <label class="pz-row" class:sel={selectedIds.has(z.id)} class:hov={hoveredId === z.id}
+          {#each (shown.zeros ?? []) as z (z.id)}
+            <label class="pz-row" class:sel={!$lpNorm && selectedIds.has(z.id)} class:hov={hoveredId === z.id}
               on:mouseenter={() => hoveredId = z.id} on:mouseleave={() => hoveredId = null}>
-              <input type="checkbox" checked={selectedIds.has(z.id)} on:change={() => toggleRoot(z)} />
+              <input type="checkbox" hidden={$lpNorm} checked={selectedIds.has(z.id)} on:change={() => toggleRoot(z)} />
               <span class="val" style="color: {mainColor}">{fmtComplex(z, listAxis.scale)}</span>
             </label>
           {/each}
@@ -278,6 +287,9 @@
 
       <div class="div"></div>
 
+      {#if $lpNorm}
+        <p class="hint-sm">{tx.normHint}</p>
+      {:else}
       {#if selectionError}
         <p class="warn">{selectionError}</p>
       {/if}
@@ -313,6 +325,7 @@
           </div>
         {/each}
       {/if}
+      {/if}
     {/if}
   </div>
 </div>
@@ -326,7 +339,12 @@
     overflow: hidden;
   }
 
-  .plot-wrap { flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%; }
+  .plot-wrap { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; width: 100%; height: 100%; }
+  .plot-bar {
+    flex: 0 0 auto; display: flex; align-items: center; justify-content: flex-end;
+    min-height: 2rem; padding: 0.2rem 0.75rem; border-bottom: 1px solid var(--surface-2);
+  }
+  .map { flex: 1; min-height: 0; min-width: 0; }
 
   .panel {
     width: min(260px, 42vw);

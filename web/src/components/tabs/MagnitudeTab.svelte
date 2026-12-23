@@ -3,11 +3,11 @@
   import {
     bodeData, filterParams, filterResult, comparisons, theme, compareDash, colorMode, colorShuffle, activeTab,
     plotUnit, dataUnit, designForm, hoveredFields, designBusy, templateDragging, liveAdjusting, lang,
-    designError, xScaleKind, yScaleKind,
+    designError, xScaleKind, yScaleKind, lpNorm,
   } from '../../stores/app.js'
   import { table, fmt, approxName } from '../../lib/i18n.js'
   import { plotColor, compareLine, freqAxis, freqRangeFromParams, TWO_PI } from '../../lib/approx.js'
-  import { GD, DEFAULT_FORM, buildParams, formFromParams, paramsClose, validateForm } from '../../lib/params.js'
+  import { GD, LP, DEFAULT_FORM, buildParams, formFromParams, paramsClose, validateForm } from '../../lib/params.js'
   import { templateGeom, templateHandles, dragTo, compliance, transitionNear, symmetrizedGeom } from '../../lib/template.js'
   import { runDesign, liveDenorm, denormPreview } from '../../lib/design-action.js'
   import { formatSI } from '../../lib/si.js'
@@ -15,6 +15,8 @@
   import { freqScale, freqSetup, magScale, toPx, fromPx } from '../../lib/axis-scale.js'
   import { withDcLead } from '../../lib/zpk-bode.js'
   import BodePlot from '../BodePlot.svelte'
+  import { viewParams, viewResult, viewBode, viewComparisons } from '../../lib/lp-view.js'
+  import LpNormToggle from '../LpNormToggle.svelte'
   import ScaleToggles from '../ScaleToggles.svelte'
 
   export let showTemplate = true
@@ -54,7 +56,8 @@
     return Number.isFinite(db) ? db : floor
   }
 
-  $: axis   = freqAxis($plotUnit)
+  $: unit   = $lpNorm ? 'norm' : $plotUnit
+  $: axis   = freqAxis(unit)
   $: uf     = $dataUnit === 'rad' ? TWO_PI : 1
   $: toRad  = TWO_PI / uf
   $: tabId  = showTemplate ? 'template' : 'magnitude'
@@ -64,15 +67,22 @@
   let lastGeom = null
   $: if (showTemplate && formValid) lastGeom = templateGeom($designForm, uf)
   // An invalid form keeps showing the last valid template.
-  $: geom    = showTemplate ? (formValid ? templateGeom($designForm, uf) : lastGeom) : null
+  // The normalized view shows the prototype's low-pass template, read-only
+  $: normGeom = showTemplate && $lpNorm && $viewParams && $viewParams.filter_type !== GD
+    ? templateGeom({
+        ...DEFAULT_FORM, filterType: LP, fp: 1, fa: $viewParams.wa,
+        apDb: $viewParams.ap_dB, aaDb: $viewParams.aa_dB, gainDb: 20 * Math.log10($viewParams.gain),
+      }, TWO_PI)
+    : null
+  $: geom    = !showTemplate ? null : $lpNorm ? normGeom : formValid ? templateGeom($designForm, uf) : lastGeom
   $: handles = templateHandles(geom)
   // Edges mode: the geometrically symmetric template the engine actually designs to
   $: symGeom = showTemplate ? symmetrizedGeom(geom) : null
-  $: stale   = showTemplate && !!$filterParams && formValid &&
-               !paramsClose(buildParams($designForm, toRad), $filterParams)
+  $: stale   = !$lpNorm && showTemplate && !!$viewParams && formValid &&
+               !paramsClose(buildParams($designForm, toRad), $viewParams)
   // Compliance of the published design (red trace) and of what's on screen
   // (chips): during a live denorm preview the chips follow the preview.
-  $: compDesign = showTemplate ? compliance(geom, $bodeData) : null
+  $: compDesign = showTemplate ? compliance(geom, $viewBode) : null
   $: comp       = showTemplate && previewBode ? compliance(geom, previewBode) : compDesign
 
   // ── Drag state ───────────────────────────────────────────────────────────
@@ -93,9 +103,10 @@
   let dbBounds = null       // [bottom, top] in dB (data units, whatever the y scale)
   let yKnee = 0.01          // linear |H| where the sinh scale turns logarithmic
   $: if (!dragging && !previewing) {
-    const fr = $bodeData?.freq?.length
-      ? { min: $bodeData.freq[0], max: $bodeData.freq[$bodeData.freq.length - 1] }
-      : freqRangeFromParams(formValid ? buildParams($designForm, toRad) : $filterParams)
+    const fr = $viewBode?.freq?.length
+      ? { min: $viewBode.freq[0], max: $viewBode.freq[$viewBode.freq.length - 1] }
+      : $lpNorm ? { min: 0.01 / TWO_PI, max: 100 / TWO_PI }
+      : freqRangeFromParams(formValid ? buildParams($designForm, toRad) : $viewParams)
     // The designed span on both tabs (Magnitude used to autorange x). Linear and
     // sinh run down to DC; sinh turns logarithmic at the lowest designed frequency.
     const x0 = fr.min * axis.scale, x1 = fr.max * axis.scale
@@ -106,7 +117,7 @@
     // deep stopbands otherwise autorange to −300 dB and flatten everything that
     // matters, and the limits would move with every denorm step.
     // The sinh knee sits at the stopband level, gain·10^(−Aa/20).
-    if (showTemplate) {
+    if (showTemplate && !$lpNorm) {
       if (formValid) {
         if ($designForm.filterType !== GD) {
           dbBounds = [$designForm.gainDb - 2 * $designForm.aaDb, $designForm.gainDb]
@@ -116,7 +127,7 @@
         }
       }
     } else {
-      const p = $filterParams
+      const p = $viewParams
       if (p && p.filter_type !== GD && p.gain > 0) {
         const g = 20 * Math.log10(p.gain)
         dbBounds = [g - 2 * p.aa_dB, g + 3]
@@ -140,33 +151,33 @@
   // Frozen while dragging a handle or previewing denorm; entering a preview
   // re-renders once with the published curve ghosted.
   let ghosted = false
-  $: if (!dragging && !previewing) { ghosted = false; traces = buildTraces(false, $bodeData, $comparisons, compDesign, axis, $theme, $colorMode, $colorShuffle, $compareDash, $filterParams, tx, ys, xs) }
+  $: if (!dragging && !previewing) { ghosted = false; traces = buildTraces(false, $viewBode, $viewComparisons, compDesign, axis, $theme, $colorMode, $colorShuffle, $compareDash, $viewParams, tx, ys, xs) }
   $: if (previewing && !ghosted) { ghosted = true; traces = buildTraces(true) }
 
   function buildTraces(ghost) {
     const floor = ys.mapped ? DB_FLOOR : null
     // A linear / sinh x axis reaches 0 Hz: the curves start there, not at the lowest designed frequency
     const dc = xs.kind !== 'log'
-    const main = $bodeData && dc ? withDcLead($bodeData, $filterResult) : $bodeData
-    const padBad = main && $bodeData ? main.freq.length - $bodeData.freq.length : 0
+    const main = $viewBode && dc ? withDcLead($viewBode, $viewResult) : $viewBode
+    const padBad = main && $viewBode ? main.freq.length - $viewBode.freq.length : 0
     const bodeOf = c => (dc ? withDcLead(c.bodeData, c.filterResult) : c.bodeData)
     return [
-    ...($bodeData ? [{
+    ...($viewBode ? [{
       x: main.freq.map(f => f * axis.scale),
       y: main.magnitude.map(v => toDb(v, floor)),
       mode: 'lines',
-      name: approxName($filterParams?.approx_type ?? 0, $lang),
-      line: { color: plotColor($filterParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle), width: 2 },
+      name: approxName($viewParams?.approx_type ?? 0, $lang),
+      line: { color: plotColor($viewParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle), width: 2 },
       opacity: ghost ? 0.25 : 1,
     }] : []),
-    ...$comparisons.map(c => ({
+    ...$viewComparisons.map(c => ({
       x: bodeOf(c).freq.map(f => f * axis.scale),
       y: bodeOf(c).magnitude.map(v => toDb(v, floor)),
       mode: 'lines',
       name: approxName(c.approxType, $lang),
       line: compareLine(c.approxType, $theme, { dash: $compareDash, mode: $colorMode, shuffle: $colorShuffle }),
     })),
-    ...($bodeData && !ghost && compDesign?.bad?.some(v => v !== null) ? [{
+    ...($viewBode && !ghost && compDesign?.bad?.some(v => v !== null) ? [{
       x: main.freq.map(f => f * axis.scale),
       y: padBad ? [...new Array(padBad).fill(null), ...compDesign.bad] : compDesign.bad,
       mode: 'lines',
@@ -247,7 +258,7 @@
     ctx.beginPath(); ctx.rect(xa._offset, ya._offset, xa._length, ya._length); ctx.clip()
     ctx.lineJoin = 'round'
     const floor = ys.mapped ? DB_FLOOR : null
-    stroke(b.magnitude.map(m => toDb(m, floor)), plotColor($filterParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle), 2)
+    stroke(b.magnitude.map(m => toDb(m, floor)), plotColor($viewParams?.approx_type ?? 0, $theme, $colorMode, $colorShuffle), 2)
     if (comp?.bad?.some(v => v !== null)) stroke(comp.bad, DANGER[$theme] ?? DANGER.dark, 3.5)
     ctx.restore()
     overlay.dataset.frame = String(++ovNo)
@@ -361,7 +372,7 @@
 
   function hitTest(gd, px, py) {
     const ax = axesOf(gd)
-    if (!ax) return null
+    if (!ax || $lpNorm) return null
     const { xa, ya } = ax
     const L = xa._offset, R = L + xa._length, T = ya._offset, B = T + ya._length
     if (px < L - HIT_EDGE || px > R + HIT_EDGE || py < T - HIT_EDGE || py > B + HIT_EDGE) return null
@@ -396,7 +407,7 @@
   }
 
   // ── Curve hit test (drag the designed |H| sideways → denorm) ─────────────
-  $: curveDb = $bodeData?.magnitude?.map(toDb) ?? null
+  $: curveDb = $viewBode?.magnitude?.map(toDb) ?? null
   const HIT_CURVE = 6
 
   function lowerBound(arr, v) {
@@ -406,12 +417,12 @@
   }
 
   function curveHit(px, py) {
-    if (!showTemplate || !curveDb || !$filterParams || $filterParams.filter_type === GD) return false
+    if (!showTemplate || $lpNorm || !curveDb || !$viewParams || $viewParams.filter_type === GD) return false
     const ax = axesOf(gd)
     if (!ax) return false
     const { xa, ya } = ax
     if (px < xa._offset || px > xa._offset + xa._length || py < ya._offset || py > ya._offset + ya._length) return false
-    const f = $bodeData.freq
+    const f = $viewBode.freq
     const fAt = p => fromPx(xa, xs, p) / axis.scale
     const i0 = Math.max(0, lowerBound(f, fAt(px - 10)) - 1)
     const i1 = Math.min(f.length - 1, lowerBound(f, fAt(px + 10)) + 1)
@@ -624,30 +635,31 @@
   function fmtMargin(c) {
     const m = c.margin
     const s = `${m >= 0 ? '+' : '−'}${Math.abs(m).toFixed(2)} dB`
-    return c.ok ? s : `${s} @ ${formatSI(c.at * uf)} ${$dataUnit === 'rad' ? 'rad/s' : 'Hz'}`
+    return c.ok ? s : `${s} @ ${formatSI(c.at * ($lpNorm ? TWO_PI : uf))} ${$lpNorm || $dataUnit === 'rad' ? 'rad/s' : 'Hz'}`
   }
 
   $: yLabel = ys.kind === 'db'
-    ? ($plotUnit === 'rad' ? '$|H(\\omega)|\\ [\\mathrm{dB}]$' : '$|H(f)|\\ [\\mathrm{dB}]$')
-    : ($plotUnit === 'rad' ? '$|H(\\omega)|$' : '$|H(f)|$')
+    ? (unit === 'norm' ? '$|H(\\omega_n)|\\ [\\mathrm{dB}]$' : unit === 'rad' ? '$|H(\\omega)|\\ [\\mathrm{dB}]$' : '$|H(f)|\\ [\\mathrm{dB}]$')
+    : (unit === 'norm' ? '$|H(\\omega_n)|$' : unit === 'rad' ? '$|H(\\omega)|$' : '$|H(f)|$')
   // The scales are part of the view key: a new scale is a new view
   $: uirevision = showTemplate
-    ? `tpl-${$designForm.filterType}-${$plotUnit}-${$xScaleKind}-${$yScaleKind}`
-    : `mag-${$filterParams?.filter_type ?? '-'}-${$plotUnit}-${$xScaleKind}-${$yScaleKind}`
+    ? `tpl-${$designForm.filterType}-${unit}-${$xScaleKind}-${$yScaleKind}`
+    : `mag-${$viewParams?.filter_type ?? '-'}-${unit}-${$xScaleKind}-${$yScaleKind}`
 </script>
 
 <div class="mag-tab">
   <!-- Scales on the left, template checks on the right: nothing sits on the plot -->
   <div class="plot-bar">
     <ScaleToggles y />
+    <LpNormToggle />
     {#if showTemplate && geom}
       <div class="checks">
-        {#if $bodeData && comp?.pass}
+        {#if $viewBode && comp?.pass}
           <span class="chip" class:bad={!comp.pass.ok} title={tx.passTitle}>
             {tx.pass} {comp.pass.ok ? '✓' : '✗'} <b>{fmtMargin(comp.pass)}</b>
           </span>
         {/if}
-        {#if $bodeData && comp?.stop}
+        {#if $viewBode && comp?.stop}
           <span class="chip" class:bad={!comp.stop.ok} title={tx.stopTitle}>
             {tx.stop} {comp.stop.ok ? '✓' : '✗'} <b>{fmtMargin(comp.stop)}</b>
           </span>
@@ -657,7 +669,7 @@
             {tx.sym}
           </span>
         {/if}
-        {#if !$filterParams}
+        {#if !$viewParams}
           <span class="chip muted">{tx.preview}</span>
         {:else if stale && $designError}
           <!-- The form can't be designed: say the plot is the previous design (error in the tooltip) -->

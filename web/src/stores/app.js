@@ -60,6 +60,9 @@ export const FREQ_UNITS = ['hz', 'rad']
 export const dataUnit = persistedEnum('filtertool.dataUnit', FREQ_UNITS, 'hz')
 export const plotUnit = persistedEnum('filtertool.plotUnit', FREQ_UNITS, 'hz')
 
+/** Plot tabs show the normalized low-pass prototype instead of the filter (lib/lp-view.js). */
+export const lpNorm = persistedBool('filtertool.lpNorm', false)
+
 // Frequency-response plot axes (Magnitude, Template, Stages: x and y; Phase, Delay: x): x lin | log | sinh, y dB | lin | sinh (lib/axis-scale.js)
 export const X_SCALES = ['lin', 'log', 'sinh']
 export const Y_SCALES = ['db', 'lin', 'sinh']

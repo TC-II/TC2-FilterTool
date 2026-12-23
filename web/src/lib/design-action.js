@@ -18,7 +18,7 @@ import { designBode } from './zpk-bode.js'
 import { table, fmt } from './i18n.js'
 import {
   lang, designForm, dataUnit, bodePoints, filterParams, filterResult, bodeData, stages,
-  engineStatus, designBusy, designError, toast, liveAdjusting, templateDragging, activeTab, engineReady,
+  engineStatus, designBusy, designError, toast, liveAdjusting, templateDragging, activeTab, engineReady, lpNorm,
 } from '../stores/app.js'
 
 /**
@@ -99,7 +99,8 @@ export const liveDenorm = {
     if (!p) return false
     liveBase = p
     lastDenorm = p.denorm ?? 0
-    previewMode = PREVIEW_TABS.has(get(activeTab))
+    // The normalized view draws the prototype, not the design: re-design each step
+    previewMode = PREVIEW_TABS.has(get(activeTab)) && !get(lpNorm)
     previewSession++
     liveAdjusting.set(true)
     return true
