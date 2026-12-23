@@ -85,7 +85,7 @@
   .phase-tab { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
   .plot-host { flex: 1; min-height: 0; min-width: 0; }
   .plot-bar {
-    flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 0.8rem;
+    flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 0.3rem 0.8rem;
     min-height: 2rem; padding: 0.2rem 0.75rem; border-bottom: 1px solid var(--surface-2);
   }
 </style>

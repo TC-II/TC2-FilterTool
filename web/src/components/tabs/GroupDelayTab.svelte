@@ -319,10 +319,10 @@
   .gd-tab { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
   .plot-host { flex: 1; min-height: 0; min-width: 0; }
   .plot-bar {
-    flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start;
     gap: 0.3rem 0.8rem; min-height: 2rem; padding: 0.2rem 0.75rem; border-bottom: 1px solid var(--surface-2);
   }
-  .checks { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; min-width: 0; }
+  .checks { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; min-width: 0; }
   .chip {
     font-size: 0.74rem; line-height: 1.2; padding: 0.18rem 0.5rem; border-radius: 999px; white-space: nowrap;
     border: 1px solid color-mix(in srgb, var(--success) 45%, var(--border));

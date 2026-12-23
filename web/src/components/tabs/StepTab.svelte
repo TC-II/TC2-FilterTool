@@ -104,7 +104,7 @@
     flex: 0 0 auto;
     display: flex;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: flex-start;
     min-height: 2rem;
     padding: 0.2rem 0.75rem;
     border-bottom: 1px solid var(--surface-2);

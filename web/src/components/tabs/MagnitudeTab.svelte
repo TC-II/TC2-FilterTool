@@ -713,13 +713,13 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 0.3rem 0.8rem;
     min-height: 2rem;
     padding: 0.2rem 0.75rem;
     border-bottom: 1px solid var(--surface-2);
   }
-  .checks { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; min-width: 0; }
+  .checks { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; min-width: 0; }
   .chip {
     font-size: 0.74rem;
     line-height: 1.2;
